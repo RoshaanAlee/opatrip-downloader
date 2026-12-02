@@ -1,9 +1,9 @@
 # Builds the downloader for Windows and Mac on GitHub's own computers.
 #
-# - Every push to main: builds all versions; download them from the run's
+# - Every push to main: builds both versions; download them from the run's
 #   "Artifacts" section on the Actions tab.
-# - Pushing a version tag (e.g. v1.0.0): also publishes a Release with the
-#   downloads attached, which is the link you share with users.
+# - Pushing a version tag (e.g. v1.0.0), or publishing a release with a new tag:
+#   also attaches the downloads to that Release, which is the link you share.
 # - "Run workflow" button on the Actions tab: builds on demand.
 
 name: Build apps
@@ -17,73 +17,80 @@ on:
 permissions:
   contents: write
 
+env:
+  PYTHON_VERSION: "3.12.10"
+
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Windows
-          - os: macos-latest        # Apple Silicon (M1, M2, M3, M4...)
-            name: Mac-AppleSilicon
-          - os: macos-15-intel      # Older Intel Macs
-            name: Mac-Intel
-    runs-on: ${{ matrix.os }}
-
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Check the window toolkit is available
-        run: python -c "import tkinter; print('Tk', tkinter.TkVersion)"
-
-      - name: Install PyInstaller
-        run: python -m pip install "pyinstaller>=6,<7"
-
-      - name: Build Windows app
-        if: runner.os == 'Windows'
+      - name: Build
         shell: bash
         run: |
+          python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          python -m pip install "pyinstaller>=6,<7"
           python -m PyInstaller --noconfirm --onefile --windowed --name OpatripDownloader opatrip_downloader.py
           mkdir out
-          cp dist/OpatripDownloader.exe "out/OpatripDownloader-Windows.exe"
+          cp dist/OpatripDownloader.exe out/OpatripDownloader-Windows.exe
 
-      - name: Build Mac app
-        if: runner.os == 'macOS'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpatripDownloader-Windows
+          path: out/*
+
+  mac:
+    # One "universal" app that runs natively on both Apple-chip and Intel Macs.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Python from python.org (universal, includes Tk)
         run: |
-          python -m PyInstaller --noconfirm --windowed --name OpatripDownloader \
-            --osx-bundle-identifier com.opatripdownloader.app opatrip_downloader.py
+          curl -fsSL -o python.pkg "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-macos11.pkg"
+          sudo installer -pkg python.pkg -target /
+          echo "PY=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}/bin/python3" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          "$PY" -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          "$PY" -m pip install "pyinstaller>=6,<7"
+          "$PY" -m PyInstaller --noconfirm --windowed --target-arch universal2 \
+            --name OpatripDownloader --osx-bundle-identifier com.opatripdownloader.app \
+            opatrip_downloader.py
           mkdir out
           # ditto keeps the .app bundle intact inside the zip
-          ditto -c -k --keepParent dist/OpatripDownloader.app "out/OpatripDownloader-${{ matrix.name }}.zip"
+          ditto -c -k --keepParent dist/OpatripDownloader.app out/OpatripDownloader-Mac.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: OpatripDownloader-${{ matrix.name }}
+          name: OpatripDownloader-Mac
           path: out/*
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [windows, mac]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: out/*
           body: |
             **Windows:** download `OpatripDownloader-Windows.exe` and double-click it.
             If Windows shows a blue warning, click **More info → Run anyway**.
 
-            **Mac:** download the zip for your Mac (Apple menu → About This Mac:
-            "Apple M…" chip = `Mac-AppleSilicon`, "Intel" = `Mac-Intel`).
-            Unzip it, then right-click `OpatripDownloader` → **Open** → **Open**.
+            **Mac** (any Mac, Apple chip or Intel): download `OpatripDownloader-Mac.zip`,
+            open it, then right-click `OpatripDownloader` → **Open** → **Open**.
             If macOS still blocks it: System Settings → Privacy & Security → **Open Anyway**.

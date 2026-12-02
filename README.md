@@ -11,10 +11,7 @@ Go to the **Releases** section of this page and download the file for your compu
 | Computer | File |
 |---|---|
 | Windows | `OpatripDownloader-Windows.exe` |
-| Mac with an Apple chip (M1, M2, M3, M4...) | `OpatripDownloader-Mac-AppleSilicon.zip` |
-| Mac with an Intel chip | `OpatripDownloader-Mac-Intel.zip` |
-
-Not sure which Mac you have? Apple menu → **About This Mac** → look at "Chip" or "Processor".
+| Mac (Apple chip or Intel) | `OpatripDownloader-Mac.zip` |
 
 ## First time opening
 
@@ -36,7 +33,7 @@ After the first time, it opens normally.
 
 The apps are built automatically by GitHub (see `.github/workflows/build.yml`).
 
-1. Change `opatrip_downloader.py` and push it to `main`. GitHub builds all three versions;
+1. Change `opatrip_downloader.py` and push it to `main`. GitHub builds both versions;
    you can test them from the **Actions** tab → latest run → **Artifacts**.
 2. To publish them for users, create a release: **Releases → Draft a new release**,
    type a new tag such as `v1.0.1` in "Choose a tag" → **Create new tag**, then **Publish release**.

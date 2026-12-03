@@ -11,13 +11,17 @@ import re
 import subprocess
 import sys
 import threading
-import tkinter as tk
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TourImageDownloader/1.0"
-TIMEOUT = 60
+TIMEOUT = 120          # seconds to wait for a response on a slow connection
+IMAGE_RETRIES = 4      # extra attempts per image if the download drops partway
+RETRY_WAIT = 2         # seconds to wait before each retry (doubles each time)
 
 
 # --------------------------------------------------------------------------- core
@@ -42,12 +46,34 @@ def api_url_from_tour_link(link: str) -> str:
 def http_get(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-        return resp.read()
+        expected = resp.headers.get("Content-Length")
+        content = resp.read()
+        # A slow or dropped connection can hand back a short read without
+        # raising an error; catch that case too, not just IncompleteRead.
+        if expected is not None and len(content) != int(expected):
+            raise OSError(f"got {len(content)} of {expected} expected bytes")
+        return content
+
+
+def http_get_with_retries(url: str, on_retry=None) -> bytes:
+    """Like http_get, but tries again if a slow/unstable connection cuts the
+    download short (IncompleteRead, a timeout, a short read, ...)."""
+    last_exc = None
+    for attempt in range(1 + IMAGE_RETRIES):
+        try:
+            return http_get(url)
+        except Exception as exc:  # noqa: BLE001 - genuinely want to retry on anything
+            last_exc = exc
+            if attempt < IMAGE_RETRIES:
+                if on_retry:
+                    on_retry(attempt + 1, IMAGE_RETRIES, exc)
+                time.sleep(RETRY_WAIT * (2 ** attempt))
+    raise last_exc
 
 
 def fetch_tour(link: str):
     """Return (title, [image urls in display order])."""
-    data = json.loads(http_get(api_url_from_tour_link(link)).decode("utf-8"))
+    data = json.loads(http_get_with_retries(api_url_from_tour_link(link)).decode("utf-8"))
     tour = data.get("data") if isinstance(data, dict) else None
     if not isinstance(tour, dict):
         raise ValueError("No tour was found at that link.")
@@ -97,9 +123,12 @@ def download_tour(link: str, parent: str, report):
     width = max(2, len(str(len(urls))))
     failed = []
     for i, url in enumerate(urls, start=1):
+        def on_retry(attempt, total, exc, i=i):
+            report("status", f"Image {i} of {len(urls)} dropped, retrying ({attempt}/{total})...")
+
         report("status", f"Downloading image {i} of {len(urls)}...")
         try:
-            content = http_get(url)
+            content = http_get_with_retries(url, on_retry=on_retry)
             with open(os.path.join(folder, f"{i:0{width}d}{extension_of(url)}"), "wb") as f:
                 f.write(content)
         except Exception as exc:  # keep going with the rest

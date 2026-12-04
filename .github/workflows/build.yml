@@ -45,101 +45,59 @@ jobs:
           name: OpatripDownloader-Windows
           path: out/*
 
-  # Pillow ships separate arm64 and x86_64 wheels (no universal2 build), so a
-  # single universal2 PyInstaller build can't bundle it. Instead, build a
-  # native single-arch app on each chip's own runner, then fuse the two
-  # .app bundles into one universal2 app with `lipo`.
-  mac-arm64:
+  mac:
+    # One "universal" app that runs natively on both Apple-chip and Intel Macs.
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Python from python.org (includes Tk)
+      - name: Install Python from python.org (universal, includes Tk)
         run: |
           curl -fsSL -o python.pkg "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-macos11.pkg"
           sudo installer -pkg python.pkg -target /
           echo "PY=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}/bin/python3" >> "$GITHUB_ENV"
 
-      - name: Build (arm64)
-        run: |
-          "$PY" -c "import tkinter; print('Tk', tkinter.TkVersion)"
-          "$PY" -m pip install "pyinstaller>=6,<7" pillow
-          "$PY" -m PyInstaller --noconfirm --windowed \
-            --name OpatripDownloader --osx-bundle-identifier com.opatripdownloader.app \
-            opatrip_downloader.py
-          mkdir out && ditto -c -k --keepParent dist/OpatripDownloader.app out/OpatripDownloader-Mac-arm64.zip
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mac-app-arm64
-          path: out/*
-
-  mac-x86_64:
-    runs-on: macos-13
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Python from python.org (includes Tk)
-        run: |
-          curl -fsSL -o python.pkg "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-macos11.pkg"
-          sudo installer -pkg python.pkg -target /
-          echo "PY=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}/bin/python3" >> "$GITHUB_ENV"
-
-      - name: Build (x86_64)
-        run: |
-          "$PY" -c "import tkinter; print('Tk', tkinter.TkVersion)"
-          "$PY" -m pip install "pyinstaller>=6,<7" pillow
-          "$PY" -m PyInstaller --noconfirm --windowed \
-            --name OpatripDownloader --osx-bundle-identifier com.opatripdownloader.app \
-            opatrip_downloader.py
-          mkdir out && ditto -c -k --keepParent dist/OpatripDownloader.app out/OpatripDownloader-Mac-x86_64.zip
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mac-app-x86_64
-          path: out/*
-
-  mac-merge:
-    needs: [mac-arm64, mac-x86_64]
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: mac-app-arm64
-          path: in/arm64
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: mac-app-x86_64
-          path: in/x86_64
-
-      - name: Fuse into one universal2 .app
+      - name: Build
         run: |
           set -e
-          ditto -x -k in/arm64/OpatripDownloader-Mac-arm64.zip arm64-app
-          ditto -x -k in/x86_64/OpatripDownloader-Mac-x86_64.zip x86_64-app
-          ARM_APP=arm64-app/OpatripDownloader.app
-          X86_APP=x86_64-app/OpatripDownloader.app
-          OUT_APP=universal-app/OpatripDownloader.app
-          mkdir -p universal-app
-          cp -R "$ARM_APP" "$OUT_APP"
-          # Every file that exists in both trees and is a Mach-O binary gets
-          # lipo-merged; everything else (resources, scripts, Info.plist)
-          # is identical between the two builds and is left as copied above.
-          find "$ARM_APP" -type f | while read -r arm_file; do
-            rel="${arm_file#"$ARM_APP"/}"
-            x86_file="$X86_APP/$rel"
-            out_file="$OUT_APP/$rel"
-            if [ -f "$x86_file" ] && lipo -info "$arm_file" >/dev/null 2>&1; then
-              lipo -create -output "$out_file" "$arm_file" "$x86_file"
+          "$PY" -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          "$PY" -m pip install "pyinstaller>=6,<7" pillow
+
+          # Pillow has no universal2 wheel - pip just installed the arm64
+          # one (this runner's own arch). Fetch the x86_64 wheel of that
+          # exact same Pillow version from PyPI (a plain file download, no
+          # need to execute it) and lipo-merge each of its compiled .so
+          # files into the installed arm64 ones, turning every PIL binary
+          # into a universal2 fat binary before PyInstaller packages it.
+          SITE=$("$PY" -c "import PIL, os; print(os.path.dirname(PIL.__file__))")
+          VERSION=$("$PY" -c "import PIL; print(PIL.__version__)")
+          "$PY" - "$VERSION" <<'PYEOF'
+          import json, re, sys, urllib.request
+          version = sys.argv[1]
+          data = json.load(urllib.request.urlopen("https://pypi.org/pypi/Pillow/json"))
+          files = data["releases"][version]
+          url = next(f["url"] for f in files if re.search(r"-cp312-cp312-macosx_.*_x86_64\.whl$", f["filename"]))
+          urllib.request.urlretrieve(url, "/tmp/pillow_x86_64.whl")
+          print(url)
+          PYEOF
+          mkdir -p /tmp/pillow_x86_64
+          unzip -q /tmp/pillow_x86_64.whl -d /tmp/pillow_x86_64
+          find /tmp/pillow_x86_64/PIL -name '*.so' | while read -r x86so; do
+            rel="${x86so#/tmp/pillow_x86_64/PIL/}"
+            armso="$SITE/$rel"
+            if [ -f "$armso" ]; then
+              lipo -create -output "$armso" "$armso" "$x86so"
             fi
           done
-          codesign --force --deep -s - "$OUT_APP"
+
+          "$PY" -m PyInstaller --noconfirm --windowed --target-arch universal2 \
+            --name OpatripDownloader --osx-bundle-identifier com.opatripdownloader.app \
+            --exclude-module PIL._avif \
+            opatrip_downloader.py
           mkdir out
-          ditto -c -k --keepParent "$OUT_APP" out/OpatripDownloader-Mac.zip
+          # ditto keeps the .app bundle intact inside the zip
+          ditto -c -k --keepParent dist/OpatripDownloader.app out/OpatripDownloader-Mac.zip
 
       - uses: actions/upload-artifact@v7
         with:
@@ -148,7 +106,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, mac-merge]
+    needs: [windows, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           python -c "import tkinter; print('Tk', tkinter.TkVersion)"
-          python -m pip install "pyinstaller>=6,<7"
+          python -m pip install "pyinstaller>=6,<7" pillow
           python -m PyInstaller --noconfirm --onefile --windowed --name OpatripDownloader opatrip_downloader.py
           mkdir out
           cp dist/OpatripDownloader.exe out/OpatripDownloader-Windows.exe
@@ -61,7 +61,7 @@ jobs:
       - name: Build
         run: |
           "$PY" -c "import tkinter; print('Tk', tkinter.TkVersion)"
-          "$PY" -m pip install "pyinstaller>=6,<7"
+          "$PY" -m pip install "pyinstaller>=6,<7" pillow
           "$PY" -m PyInstaller --noconfirm --windowed --target-arch universal2 \
             --name OpatripDownloader --osx-bundle-identifier com.opatripdownloader.app \
             opatrip_downloader.py

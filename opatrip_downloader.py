@@ -4,6 +4,7 @@ Paste an Opatrip tour link, choose a folder, and the tool creates a
 sub-folder named after the tour and downloads all of its images in order.
 """
 
+import io
 import json
 import os
 import queue
@@ -17,6 +18,8 @@ import urllib.parse
 import urllib.request
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TourImageDownloader/1.0"
 TIMEOUT = 120          # seconds to wait for a response on a slow connection
@@ -108,9 +111,16 @@ def unique_folder(parent: str, name: str) -> str:
     return path
 
 
-def extension_of(url: str) -> str:
-    ext = os.path.splitext(urllib.parse.urlsplit(url).path)[1].lower()
-    return ext if ext in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"} else ".jpg"
+def as_png(content: bytes) -> bytes:
+    """Decode whatever format the image came in (webp, jpg, ...) and
+    re-encode it as PNG, so every saved file is a real .png regardless of
+    what the source served."""
+    with Image.open(io.BytesIO(content)) as img:
+        if img.mode not in ("RGB", "RGBA", "L", "LA"):
+            img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        return out.getvalue()
 
 
 def download_tour(link: str, parent: str, report):
@@ -129,8 +139,9 @@ def download_tour(link: str, parent: str, report):
         report("status", f"Downloading image {i} of {len(urls)}...")
         try:
             content = http_get_with_retries(url, on_retry=on_retry)
-            with open(os.path.join(folder, f"{i:0{width}d}{extension_of(url)}"), "wb") as f:
-                f.write(content)
+            png = as_png(content)
+            with open(os.path.join(folder, f"{i:0{width}d}.png"), "wb") as f:
+                f.write(png)
         except Exception as exc:  # keep going with the rest
             failed.append(f"{i}: {url} ({exc})")
         report("progress", i)

@@ -50,7 +50,7 @@ jobs:
   # native single-arch app on each chip's own runner, then fuse the two
   # .app bundles into one universal2 app with `lipo`.
   mac-arm64:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -103,7 +103,7 @@ jobs:
 
   mac-merge:
     needs: [mac-arm64, mac-x86_64]
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v8

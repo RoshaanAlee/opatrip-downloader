@@ -64,6 +64,7 @@ jobs:
           "$PY" -m pip install "pyinstaller>=6,<7" pillow
           "$PY" -m PyInstaller --noconfirm --windowed --target-arch universal2 \
             --name OpatripDownloader --osx-bundle-identifier com.opatripdownloader.app \
+            --exclude-module PIL._avif \
             opatrip_downloader.py
           mkdir out
           # ditto keeps the .app bundle intact inside the zip
